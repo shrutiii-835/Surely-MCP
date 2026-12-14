@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>IQSE Reports — Surely (local demo)</title>
+<style>
+  :root { --ink:#1b2733; --muted:#5b6b7b; --line:#e2e8f0; --bg:#f6f8fa; --brand:#1a56db; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,Segoe UI,Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:14px 24px; font-weight:600; }
+  header small { color:var(--muted); font-weight:400; margin-left:8px; }
+  main { padding:24px; }
+  .hint { color:var(--muted); max-width:640px; }
+  /* chat widget */
+  #fab { position:fixed; right:24px; bottom:24px; width:56px; height:56px; border-radius:50%;
+         background:var(--brand); color:#fff; border:none; font-size:22px; cursor:pointer; box-shadow:0 6px 20px rgba(0,0,0,.18); }
+  #panel { position:fixed; right:24px; bottom:92px; width:380px; max-width:92vw; height:520px; max-height:72vh;
+           background:#fff; border:1px solid var(--line); border-radius:14px; box-shadow:0 12px 40px rgba(0,0,0,.18);
+           display:none; flex-direction:column; overflow:hidden; }
+  #panel.open { display:flex; }
+  .ph { padding:12px 14px; border-bottom:1px solid var(--line); font-weight:600; }
+  #log { flex:1; overflow-y:auto; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .msg { padding:9px 12px; border-radius:12px; max-width:85%; white-space:pre-wrap; }
+  .me { align-self:flex-end; background:var(--brand); color:#fff; }
+  .bot { align-self:flex-start; background:var(--bg); border:1px solid var(--line); }
+  .bot.err { background:#fdecec; border-color:#f5c2c2; }
+  form { display:flex; gap:8px; padding:12px; border-top:1px solid var(--line); }
+  input { flex:1; padding:9px 11px; border:1px solid var(--line); border-radius:9px; font:inherit; }
+  button.send { padding:9px 14px; border:none; border-radius:9px; background:var(--brand); color:#fff; cursor:pointer; }
+  .egs { padding:0 14px 10px; display:flex; flex-wrap:wrap; gap:6px; }
+  .eg { font-size:12px; color:var(--brand); background:#eef3ff; border:1px solid #d6e2ff; border-radius:999px;
+        padding:4px 9px; cursor:pointer; }
+</style>
+</head>
+<body>
+  <header>IQSE Reports <small>— local Surely demo (not the real client UI)</small></header>
+  <main>
+    <p class="hint">This is a stand-in for the client reports dashboard. Open the chat (bottom-right)
+      and ask in plain English — Surely turns it into a filtered report search.</p>
+  </main>
+
+  <button id="fab" title="Ask Surely">💬</button>
+  <section id="panel" aria-label="Surely chat">
+    <div class="ph">Surely</div>
+    <div id="log">
+      <div class="msg bot">Hi — ask me to find reports. E.g. "show completed reports from last month, newest first".</div>
+    </div>
+    <div class="egs">
+      <span class="eg">Completed reports from last month</span>
+      <span class="eg">Reports needing review, newest first</span>
+      <span class="eg">Find reports for candidate Jane Doe</span>
+    </div>
+    <form id="f">
+      <input id="q" autocomplete="off" placeholder="Ask about reports…" />
+      <button class="send" type="submit">Send</button>
+    </form>
+  </section>
+
+<script>
+  const panel = document.getElementById('panel');
+  const log = document.getElementById('log');
+  document.getElementById('fab').onclick = () => panel.classList.toggle('open');
+  document.querySelectorAll('.eg').forEach(e => e.onclick = () => { q.value = e.textContent; f.requestSubmit(); });
+
+  function add(text, cls) {
+    const d = document.createElement('div');
+    d.className = 'msg ' + cls;
+    d.textContent = text;
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+    return d;
+  }
+
+  const f = document.getElementById('f');
+  const q = document.getElementById('q');
+  f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const question = q.value.trim();
+    if (!question) return;
+    add(question, 'me');
+    q.value = '';
+    const thinking = add('…', 'bot');
+    try {
+      const res = await fetch('/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question })
+      });
+      const data = await res.json();
+      thinking.remove();
+      add(data.answer || '(no answer)', 'bot' + (data.status === 'error' ? ' err' : ''));
+    } catch (e) {
+      thinking.remove();
+      add('Network error: ' + e, 'bot err');
+    }
+  };
+</script>
+</body>
+</html>

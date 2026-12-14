@@ -1,0 +1,16 @@
+{
+    "name": "SurelyReportAgent",
+    "version": "0.1.0",
+    "description": "Surely Level-1 agent: finds, filters and sorts background-screening reports from a plain-language question, by calling the reports-api search through the Surely MCP server. Runs on keystone (client) or tenant (internal) via config. Read-only; scoped to the signed-in user's persona.",
+    "config": {
+        "triggers": [
+            {
+                "name": "question",
+                "type": "str",
+                "required": true,
+                "description": "Your request about reports in plain words (e.g. 'show completed reports from last month, newest first').",
+                "friendly_name": "Question"
+            }
+        ]
+    }
+}
