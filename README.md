@@ -1,62 +1,85 @@
-# Surely Report Agent (AI-164 / AI-71 — Level 1)
+# Surely Report Agent + MCP (AI-164 / AI-71 — Level 1)
 
-NLP **select / filter / sort** over background-screening reports. A user asks in
-plain English; the **Surely agent** turns it into a typed filter; the **Surely
-MCP server** runs it against the existing **reports-api** search, scoped to the
-signed-in user. Level 1 only — no counts, summaries, or trends yet.
+NLP **select / filter / sort** over background-screening reports, built the way
+you pictured: an **Aetherion agent** that calls an **MCP server**, which calls
+the existing **reports-api** GraphQL. A user asks in plain English; the agent
+parses it into a typed filter, the MCP tool runs the search (scoped to the user),
+and the agent answers in plain words. Level 1 only — no counts/summaries/trends.
 
-Ready for both platforms by one config switch:
+```
+Aetherion agent (aetherion-sdk 0.0.142)          Surely MCP server (FastMCP, HTTP)
+  sr_parse_query  (LLM: question → filter)
+  sr_search_reports ──(agent_lib.mcp_lib)──►  tool: search_reports ──► reports-api GraphQL
+  sr_explain      (LLM: results → answer)
+```
 
-| `SURELY_PLATFORM` | Persona | reports-api query |
+The agent is an **MCP client** (`agent_lib.mcp_lib.HTTPClient`); the user's Bearer
+token is forwarded over MCP to reports-api, which enforces persona scope.
+
+Ready for both platforms via the MCP server's `SURELY_PLATFORM`:
+
+| Value | Persona | reports-api query |
 | --- | --- | --- |
-| `keystone` (client — the IQSE requirement) | client | `reports` |
+| `keystone` (client — IQSE requirement) | client | `reports` |
 | `tenant` (internal) | internal | `internalReports` |
 
 ## Layout
 
 ```
-src/
-  config.py              # platform + URLs + token source
-  tools/search_reports.py# typed input (enums) + GraphQL client  (the MCP tool logic)
-  mcp_server/server.py   # FastMCP server exposing search_reports  (stdio | http)
-  agent/agent.py         # model + MCP tools + loop (the real agent)
-  agent/llm.py           # LLM access (OpenAI tool-calling; swappable)
-bridge/
-  server.py              # local "dummy chatbot on client UI"
-  static/index.html      # mock IQSE page + chat widget
+mcp_server/            # the MCP server (standalone, FastMCP, streamable HTTP)
+  server.py            #   tool: search_reports
+  reports_api.py       #   enums + typed filter + GraphQL client
+  config.py            #   platform + reports-api URL + token
+src/                   # the Aetherion agent
+  agent/agent.py       #   @agent orchestrator: parse → search → explain
+  tools/sr_parse_query.py   @tool  NLP slot-filling (the only language step)
+  tools/sr_search_reports.py @tool  calls the MCP server
+  tools/sr_explain.py        @tool  compose the answer
+  utils/mcp_client.py  #   connects to the MCP server, call_tool
+  utils/llm.py         #   sanctioned gateway LLM (agent_lib)
+  utils/enums.py       #   closed vocabularies for validation
+  config.py            #   MCP_URL + token passthrough
+bridge/server.py       # local /ask endpoint the UI chatbot calls (dev only)
 ```
 
 ## Security
 
-- **No new data access.** The caller's Bearer token is forwarded unchanged;
-  reports-api applies the user's persona scope. Filters only *narrow*.
-- **Typed, closed enums.** The model fills a schema; it never writes a query and
-  cannot invent a status or sort field.
-- **Minimal PII.** Only name + email are selected (no SSN/DOB); results are trimmed.
+- **No new data access, no DB.** The Bearer token is forwarded agent → MCP →
+  reports-api, which applies the user's persona scope. Filters only *narrow*.
+- **Typed, closed enums.** The model fills a schema; it never writes a query.
+- **Minimal PII.** Only name + email are selected (no SSN/DOB).
 
-## Run the local demo (VPN connected)
-
-```bash
-cp .env.example .env            # fill REPORTS_API_URL, REPORTS_BEARER_TOKEN, OPENAI_API_KEY
-uv sync                         # or: pip install -e .
-uv run python bridge/server.py  # open http://localhost:8808/
-```
-
-The bridge runs the agent in-process; the agent connects to the MCP server
-in-memory (true MCP, one process) and calls reports-api over the VPN.
-
-## Run the MCP server on its own (service mode)
+## Run locally (VPN connected) — two processes
 
 ```bash
-MCP_TRANSPORT=http uv run python -m src.mcp_server.server   # Streamable HTTP on :8900
+cp .env.example .env     # fill REPORTS_API_URL, REPORTS_BEARER_TOKEN, OPENAI_API_KEY
+uv sync
+
+# 1) the MCP server
+uv run python -m mcp_server.server        # streamable HTTP on :8900
+
+# 2) the agent's local endpoint for the UI chatbot
+uv run python bridge/server.py            # POST http://localhost:8808/ask {question}
 ```
 
-In HTTP mode the tool reads the Bearer token from each request's
-`Authorization` header (production path).
+The chatbot (in the `ui` repo) POSTs to `:8808/ask`; the agent runs
+parse → MCP(search) → explain.
+
+## Publish the agent (Aetherion)
+
+Standard SDK publish flow (see jumpstart `publish.md`). The agent needs `MCP_URL`
+pointing at a reachable MCP server.
+
+## Unproven bit to verify first
+
+`src/utils/mcp_client.py` is the one new integration — no existing Aetherion agent
+uses `mcp_lib`. First run: confirm the agent connects to the MCP server and
+`call_tool("search_reports", …)` returns results; adjust the connect/return
+handling there if the SDK differs.
 
 ## Not done yet (Level 1 open items)
 
 - **State / geography filter** — `ReportsFilter` has no state field. Defer or add.
-- **Eval set** — question → expected params, to measure NLP accuracy.
-- **AI-128 (Criminal Monitoring)** — add a sibling tool under `src/tools/`; the
-  core (server, auth, agent loop) is reused as-is.
+- **Eval set** — question → expected filter, to measure NLP accuracy.
+- **AI-128 / AI-33** — add sibling tools in `mcp_server/`; the agent reuses the
+  same parse → MCP → explain flow.

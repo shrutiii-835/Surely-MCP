@@ -1,136 +1,92 @@
 """
-Surely Report agent.
+Surely Report Agent (AI-164 / AI-71 — Level 1).
 
-A minimal but real agent: model + MCP tools + system prompt + loop. It connects
-to the Surely MCP server **in-process** (FastMCP in-memory transport), so there
-is no second process to run in local dev, yet the call path is true MCP.
+Answers a plain-language request to find / filter / sort background-screening
+reports, by reading reports-api and phrasing the result. Like OrderInsight, this
+is a *deterministic orchestrator*: it performs no I/O itself. It
+(1) parses the question into a typed filter, (2) runs the reports-api search,
+(3) asks the explain tool to compose the answer. Every external side effect
+(LLM calls, reports-api calls) lives in a @tool, so the Temporal history stays
+replayable.
 
-Loop: user question -> model picks ``search_reports_tool`` and fills its typed
-params -> MCP runs it -> model reads the result -> model writes the answer. The
-model never writes a query; it only fills the validated schema.
+Access: the caller's Bearer token (``bearer_token`` in the payload) is forwarded
+to reports-api, which scopes results to the user's persona. Filters only narrow.
 
-Accuracy guards live in the prompt: today's date is given (no date math by the
-model), enums are closed (invalid values are rejected by the tool), and the
-model is told to ask instead of guess.
+Platform: ``keystone`` (client) hits ``reports``; ``tenant`` (internal) hits
+``internalReports``. Set via SURELY_PLATFORM.
 """
 
 from __future__ import annotations
 
-import json
-from datetime import date
+from datetime import timedelta
 from typing import Any
 
-from fastmcp import Client
+from aetherion_sdk import agent, toolExecutor
+from common_lib.utils.logger import setup_logger
+from temporalio import workflow
 
-from src.agent import llm
-from src.config import settings
-from src.mcp_server.server import mcp
+logger = setup_logger(__name__)
 
-MAX_TOOL_ROUNDS = 4
+_LLM_TIMEOUT = timedelta(minutes=2)
+_HTTP_TIMEOUT = timedelta(seconds=45)
 
 
-def _system_prompt() -> str:
-    return (
-        "You are Surely, an assistant that finds background-screening reports.\n"
-        f"Today's date is {date.today().isoformat()}. Resolve relative dates "
-        "(e.g. 'last month') yourself and pass absolute ISO dates (YYYY-MM-DD).\n"
-        f"You are running on the {settings.platform.value} platform.\n\n"
-        "Use the search_reports_tool to answer. Rules:\n"
-        "- Fill only the fields the question mentions; leave the rest empty.\n"
-        "- Use only the allowed enum values; never invent a status or sort field.\n"
-        "- If the request is ambiguous (unclear status, name, or date range), "
-        "ask one short clarifying question instead of guessing.\n"
-        "- After the tool returns, answer in plain language and, if helpful, list "
-        "the matching reports (report number, candidate, status, date)."
+@agent(name="SurelyReportAgent")
+async def SurelyReportAgent(payload: dict[str, Any]) -> list:
+    """Find, filter and sort reports from one plain-language question.
+
+    Payload:
+        question (str, required):     the plain-language request.
+        bearer_token (str, optional): the user's JWT to forward to reports-api
+                                      (falls back to the configured dev token).
+    """
+    logger.info(f"Surely starting: workflow_id={workflow.info().workflow_id}")
+
+    question = str(payload.get("question") or "").strip()
+    bearer_token = payload.get("bearer_token") or None
+
+    if not question:
+        return [{"status": "error", "message": "'question' is required."}]
+
+    # === Step 1: parse the question into a typed filter (NLP) ===
+    parsed = await toolExecutor.execute(
+        "sr_parse_query",
+        question,
+        start_to_close_timeout=_LLM_TIMEOUT,
+    )
+    search_filter: dict[str, Any] = parsed.get("filter", {})
+    logger.info(f"Parsed filter ({parsed.get('source')}): {search_filter}")
+
+    # === Step 2: run the search (persona-scoped by the token) ===
+    results = await toolExecutor.execute(
+        "sr_search_reports",
+        search_filter,
+        bearer_token,
+        start_to_close_timeout=_HTTP_TIMEOUT,
     )
 
+    # === Step 3: compose the plain-language answer ===
+    explanation = await toolExecutor.execute(
+        "sr_explain",
+        question,
+        results,
+        start_to_close_timeout=_LLM_TIMEOUT,
+    )
+    answer = explanation.get("answer")
 
-def _mcp_tools_to_openai(tools: list[Any]) -> list[dict[str, Any]]:
-    """Convert MCP tool definitions to OpenAI tool specs."""
-    specs: list[dict[str, Any]] = []
-    for tool in tools:
-        specs.append(
-            {
-                "type": "function",
-                "function": {
-                    "name": tool.name,
-                    "description": tool.description or "",
-                    "parameters": tool.inputSchema,
-                },
-            }
-        )
-    return specs
+    status = "success"
+    if results.get("error"):
+        status = "completed_with_warnings"
 
-
-def _tool_result_text(result: Any) -> str:
-    """FastMCP returns structured content; prefer the JSON data, fall back to text."""
-    data = getattr(result, "data", None)
-    if data is not None:
-        return json.dumps(data, default=str)
-    structured = getattr(result, "structured_content", None)
-    if structured is not None:
-        return json.dumps(structured, default=str)
-    blocks = getattr(result, "content", None) or []
-    return "\n".join(getattr(b, "text", "") for b in blocks) or "{}"
-
-
-async def ask(question: str) -> dict[str, Any]:
-    """Answer one plain-language question. Returns the answer plus a trace."""
-    question = (question or "").strip()
-    if not question:
-        return {"status": "error", "answer": "Please ask a question."}
-    if not llm.available():
-        return {"status": "error", "answer": "OPENAI_API_KEY is not configured."}
-
-    messages: list[dict[str, Any]] = [
-        {"role": "system", "content": _system_prompt()},
-        {"role": "user", "content": question},
+    return [
+        {
+            "status": status,
+            "question": question,
+            "platform": results.get("platform"),
+            "filter": search_filter,
+            "answer": answer,
+            "count": results.get("count", 0),
+            "reports": results.get("reports", []),
+            "search_error": results.get("error"),
+        }
     ]
-    tool_calls_made: list[dict[str, Any]] = []
-
-    async with Client(mcp) as client:
-        openai_tools = _mcp_tools_to_openai(await client.list_tools())
-
-        for _ in range(MAX_TOOL_ROUNDS):
-            message = llm.chat(messages, tools=openai_tools)
-            calls = message.tool_calls or []
-
-            if not calls:
-                return {
-                    "status": "success",
-                    "answer": message.content or "",
-                    "tool_calls": tool_calls_made,
-                }
-
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": message.content,
-                    "tool_calls": [
-                        {
-                            "id": c.id,
-                            "type": "function",
-                            "function": {"name": c.function.name, "arguments": c.function.arguments},
-                        }
-                        for c in calls
-                    ],
-                }
-            )
-
-            for call in calls:
-                try:
-                    args = json.loads(call.function.arguments or "{}")
-                except json.JSONDecodeError:
-                    args = {}
-                result = await client.call_tool(call.function.name, args)
-                text = _tool_result_text(result)
-                tool_calls_made.append({"name": call.function.name, "arguments": args})
-                messages.append(
-                    {"role": "tool", "tool_call_id": call.id, "content": text}
-                )
-
-    return {
-        "status": "partial",
-        "answer": "I couldn't finish within the allowed tool rounds. Please narrow the request.",
-        "tool_calls": tool_calls_made,
-    }

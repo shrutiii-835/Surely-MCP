@@ -1,19 +1,9 @@
 """
-The one Level-1 tool: ``search_reports``.
+reports-api access for the Surely MCP server.
 
-It turns a *typed, validated* filter (never raw GraphQL) into a call to the
-reports-api ``reports`` / ``internalReports`` query and returns a small, clean
-list of reports. The agent (LLM) fills this schema; it cannot write queries,
-invent statuses, or widen access:
-
-  - Closed enums (``ReportStatus``, ``ReportSortField``, ``SortDirection``) mean
-    an invalid status is rejected before any call.
-  - The caller's Bearer token is forwarded unchanged, so reports-api applies the
-    user's persona scope. Filters can only *narrow* within what the user may see.
-  - Only non-PII-sensitive fields are selected (name + email, no SSN/DOB), and
-    the result is trimmed to what a search list needs.
-
-This module does the I/O, so it is the single place that talks to reports-api.
+Holds the closed vocabularies (mirroring the SDL), the typed filter, and a
+deterministic GraphQL builder + caller. No DB: reports-api owns the data and the
+persona scoping. The caller's Bearer token is forwarded unchanged.
 """
 
 from __future__ import annotations
@@ -25,10 +15,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, Field, field_validator
 
-from src.config import Settings, settings
-
-
-# --- Closed vocabularies (mirror reports-api SDL exactly) --------------------
+from mcp_server.config import Settings, settings
 
 
 class ReportStatus(str, Enum):
@@ -68,42 +55,27 @@ class SortDirection(str, Enum):
     DESC = "DESC"
 
 
-# --- Tool input schema (what the LLM fills) ----------------------------------
-
 MAX_LIMIT = 100
 DEFAULT_LIMIT = 20
 
 
-class SearchReportsInput(BaseModel):
-    """Typed filter for a report search. Every field optional; omit what the
-    question doesn't mention. Dates are ISO (YYYY-MM-DD)."""
+class SearchFilter(BaseModel):
+    """Typed filter the agent fills. Every field optional; dates are ISO (YYYY-MM-DD)."""
 
-    query_text: str | None = Field(
-        default=None,
-        description="Free text to match a report number or candidate name "
-        "(e.g. 'TSMEEGVZ7G' or 'Jane Doe'). Leave empty for a pure filter search.",
-    )
-    statuses: list[ReportStatus] | None = Field(
-        default=None, description="Keep only reports in these statuses."
-    )
-    score_labels: list[str] | None = Field(
-        default=None, description="Keep only reports whose score label is one of these."
-    )
+    query_text: str | None = None
+    statuses: list[ReportStatus] | None = None
+    score_labels: list[str] | None = None
     candidate_first_name: str | None = None
     candidate_last_name: str | None = None
     candidate_email: str | None = None
-    client_ids: list[str] | None = Field(
-        default=None, description="UUIDs; narrows to these clients (within your access)."
-    )
-    org_unit_ids: list[str] | None = Field(
-        default=None, description="UUIDs; narrows to these org units (within your access)."
-    )
-    from_date: date | None = Field(default=None, description="Received on/after this date.")
-    to_date: date | None = Field(default=None, description="Received on/before this date.")
+    client_ids: list[str] | None = None
+    org_unit_ids: list[str] | None = None
+    from_date: date | None = None
+    to_date: date | None = None
     last_modified_start: datetime | None = None
     last_modified_end: datetime | None = None
-    sort_field: ReportSortField = Field(default=ReportSortField.RECEIVED_ON)
-    sort_direction: SortDirection = Field(default=SortDirection.DESC)
+    sort_field: ReportSortField = ReportSortField.RECEIVED_ON
+    sort_direction: SortDirection = SortDirection.DESC
     limit: int = Field(default=DEFAULT_LIMIT, ge=1, le=MAX_LIMIT)
 
     @field_validator("limit")
@@ -112,7 +84,6 @@ class SearchReportsInput(BaseModel):
         return max(1, min(v, MAX_LIMIT))
 
     def to_graphql_variables(self) -> dict[str, Any]:
-        """Build the GraphQL ``variables`` payload, dropping anything unset."""
         filt: dict[str, Any] = {}
         if self.statuses:
             filt["statuses"] = [s.value for s in self.statuses]
@@ -148,10 +119,6 @@ class SearchReportsInput(BaseModel):
         return variables
 
 
-# --- GraphQL ------------------------------------------------------------------
-
-# Fields common to both Report (client) and InternalReport (internal); no PII
-# beyond name + email, which a search list needs to be useful.
 _NODE_FIELDS = """
       reportNumber
       reportNumberAlt
@@ -165,7 +132,7 @@ _NODE_FIELDS = """
 """
 
 
-def _build_query(root_query: str) -> str:
+def build_query(root_query: str) -> str:
     """Same query for both platforms; only the root field name changes."""
     return f"""
 query SearchReports($filter: ReportsFilter, $queryString: String, $first: Int, $sortBy: ReportSort) {{
@@ -182,8 +149,9 @@ query SearchReports($filter: ReportsFilter, $queryString: String, $first: Int, $
 def _full_name(name: dict[str, Any] | None) -> str | None:
     if not name:
         return None
-    parts = [name.get("firstName"), name.get("middleName"), name.get("lastName")]
-    joined = " ".join(p for p in parts if p)
+    joined = " ".join(
+        p for p in (name.get("firstName"), name.get("middleName"), name.get("lastName")) if p
+    )
     return joined or None
 
 
@@ -206,37 +174,26 @@ def _trim(node: dict[str, Any]) -> dict[str, Any]:
 
 
 class ReportsApiError(RuntimeError):
-    """Raised when reports-api returns GraphQL errors or a non-200 response."""
+    """reports-api returned GraphQL errors or a non-200 response."""
 
 
-def search_reports(
-    params: SearchReportsInput,
-    *,
-    bearer_token: str | None = None,
+def run_search(
+    params: SearchFilter,
+    bearer_token: str | None,
     cfg: Settings = settings,
 ) -> dict[str, Any]:
-    """Run one report search against reports-api and return trimmed results.
-
-    ``bearer_token`` is the caller's user JWT (forwarded unchanged). In HTTP
-    mode it comes from the request header; in local dev it falls back to the
-    configured ``REPORTS_BEARER_TOKEN``.
-    """
+    """Run one report search (blocking httpx) and return trimmed results."""
     token = bearer_token or cfg.bearer_token
     if not cfg.reports_api_url:
         raise ReportsApiError("reports-api URL is not configured (set REPORTS_API_URL).")
     if not token:
         raise ReportsApiError("No Bearer token available to call reports-api.")
 
-    query = _build_query(cfg.root_query)
-    variables = params.to_graphql_variables()
-
+    query = build_query(cfg.root_query)
     resp = httpx.post(
         cfg.reports_api_url,
-        json={"query": query, "variables": variables},
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-        },
+        json={"query": query, "variables": params.to_graphql_variables()},
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         timeout=cfg.http_timeout_seconds,
     )
     if resp.status_code != 200:
@@ -251,7 +208,6 @@ def search_reports(
     edges = connection.get("edges") or []
     reports = [_trim(edge["node"]) for edge in edges if edge.get("node")]
     page = connection.get("pageInfo") or {}
-
     return {
         "platform": cfg.platform.value,
         "count": len(reports),

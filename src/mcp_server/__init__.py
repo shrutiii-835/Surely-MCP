@@ -1,1 +1,0 @@
-"""Surely MCP server package."""

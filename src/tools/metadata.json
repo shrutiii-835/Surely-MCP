@@ -1,0 +1,6 @@
+{
+    "name": "SurelyReportAgent Tools",
+    "version": "1.0.0",
+    "description": "NLP parse tool, reports-api search tool, and LLM explain tool for SurelyReportAgent. Read-only; persona-scoped via the caller's token.",
+    "config": {}
+}
