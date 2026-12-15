@@ -113,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     print(
         f"Surely bridge on http://localhost:{settings.bridge_port}/ask  "
-        f"(platform={settings.platform.value}, Ctrl+C to stop)"
+        f"(mcp={settings.mcp_url}, Ctrl+C to stop)"
     )
     ThreadingHTTPServer(("127.0.0.1", settings.bridge_port), Handler).serve_forever()
 
