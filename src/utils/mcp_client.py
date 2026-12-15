@@ -35,9 +35,10 @@ def _normalise(result: Any) -> dict[str, Any]:
         value = getattr(result, attr, None)
         if isinstance(value, dict):
             return value
-    content = getattr(result, "content", None) or []
+    # The SDK's HTTPClient returns a plain list of text blocks (JSON strings).
+    content = result if isinstance(result, list) else getattr(result, "content", None) or []
     for block in content:
-        text = getattr(block, "text", None)
+        text = block if isinstance(block, str) else getattr(block, "text", None)
         if text:
             try:
                 parsed = json.loads(text)

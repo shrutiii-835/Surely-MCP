@@ -1,0 +1,7 @@
+# Runtime dependencies for the hosted MCP server image. Kept separate from
+# pyproject.toml because that pins a macOS-only Aetherion SDK wheel.
+fastmcp==3.4.0
+httpx==0.29.0
+mcp==1.28.1
+pydantic>=2.7.0,<3
+python-dotenv>=1.0.1,<2

@@ -19,7 +19,8 @@ from mcp_server.config import Platform, Settings, settings
 
 # Report statuses that exist only on the tenant schema. Keystone's reports-api
 # does not define these ReportStatus values, so sending one there is a GraphQL
-# error. Strip them from the filter when targeting keystone.
+# error. Strip them from the filter when targeting keystone; if nothing is left,
+# fail clearly instead of running a search with no status filter.
 _TENANT_ONLY_STATUSES = {"COURT_HOLIDAY"}
 
 # The candidate-email filter field is named differently per platform:
@@ -103,8 +104,10 @@ class SearchFilter(BaseModel):
             statuses = [s.value for s in self.statuses]
             if platform is Platform.KEYSTONE:
                 statuses = [s for s in statuses if s not in _TENANT_ONLY_STATUSES]
-            if statuses:
-                filt["statuses"] = statuses
+                if not statuses:
+                    unsupported = ", ".join(s.value for s in self.statuses)
+                    raise ReportsApiError(f"Status not available on keystone: {unsupported}.")
+            filt["statuses"] = statuses
         if self.score_labels:
             filt["scoreLabels"] = self.score_labels
         if self.candidate_first_name:
