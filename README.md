@@ -7,7 +7,7 @@ parses it into a typed filter, the MCP tool runs the search (scoped to the user)
 and the agent answers in plain words. Level 1 only — no counts/summaries/trends.
 
 ```
-Aetherion agent (aetherion-sdk 0.0.142)          Surely MCP server (FastMCP, HTTP)
+Aetherion agent (aetherion-sdk 0.0.144)          Surely MCP server (FastMCP, HTTP)
   sr_parse_query  (LLM: question → filter)
   sr_search_reports ──(agent_lib.mcp_lib)──►  tool: search_reports ──► reports-api GraphQL
   sr_explain      (LLM: results → answer)
@@ -59,7 +59,7 @@ bridge/server.py       # local /ask endpoint the UI chatbot calls (dev only)
 ## Run locally (VPN connected) — two processes
 
 ```bash
-cp .env.example .env     # fill REPORTS_API_URL, REPORTS_BEARER_TOKEN, OPENAI_API_KEY
+cp .env.example .env     # fill REPORTS_API_URL, REPORTS_BEARER_TOKEN, BIFROST_VIRTUAL_KEY
 uv sync
 
 # 1) the MCP server
@@ -75,14 +75,26 @@ parse → MCP(search) → explain.
 ## Publish the agent (Aetherion)
 
 Standard SDK publish flow (see jumpstart `publish.md`). The agent needs `MCP_URL`
-pointing at a reachable MCP server.
+pointing at a reachable MCP server. Publishing ships `src/` and the root `.env`, so
+remove `REPORTS_BEARER_TOKEN` and any keys from `.env` first.
 
-## Unproven bit to verify first
+## Host the MCP server
 
-`src/utils/mcp_client.py` is the one new integration — no existing Aetherion agent
-uses `mcp_lib`. First run: confirm the agent connects to the MCP server and
-`call_tool("search_reports", …)` returns results; adjust the connect/return
-handling there if the SDK differs.
+The MCP server is deployed separately, on a network that can reach reports-api:
+
+```bash
+docker build --platform linux/amd64 -t surely-mcp .
+```
+
+Set `SURELY_PLATFORM`, `SURELY_PERSONA` and the matching reports-api URL on the
+container. Do not set `REPORTS_BEARER_TOKEN` there: requests without a user token
+must fail.
+
+## Tests
+
+```bash
+uv run pytest
+```
 
 ## Not done yet (Level 1 open items)
 
