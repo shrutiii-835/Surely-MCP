@@ -6,7 +6,8 @@ The platform's publish policy forbids calling the OpenAI client classes directly
 ``agent_lib.llm.LlmFactory``, which returns a gateway-routed client. ``generate()``
 is a thin "system + user prompt -> text" helper so the tools don't repeat the
 factory wiring. The gateway URL and key come from the environment
-(``AI_GATEWAY_URL`` / ``BIFROST_VIRTUAL_KEY``); provider keys are never used here.
+(``AI_GATEWAY_URL`` with ``AI_GATEWAY_KEY`` or ``BIFROST_VIRTUAL_KEY``), which the
+platform sets for published agents. Provider keys are never used here.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import os
 
 from agent_lib.llm.llm_factory import LlmFactory
+from common_lib.models.embeddings import Reference
 from common_lib.utils.logger import setup_logger
 from dotenv import load_dotenv
 
@@ -38,5 +40,6 @@ def generate(system_prompt: str, user_prompt: str, temperature: float = 0.0) -> 
     llm = LlmFactory.get_llm_connection(config, agent_name=AGENT_NAME, guardrails_config=None)
 
     prompt = f"{system_prompt}\n\n{user_prompt}"
-    chunks = llm.call_llm_sync("", prompt)
-    return "".join(getattr(c, "content", "") or "" for c in chunks).strip()
+    # The reference labels this call in the platform's LLM audit.
+    response = llm.call_llm_sync(Reference(agent=AGENT_NAME), prompt)
+    return (response.content or "").strip()
