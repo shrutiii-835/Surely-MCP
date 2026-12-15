@@ -30,10 +30,11 @@ mcp: FastMCP = FastMCP(name="SurelyReportMCP")
 def _bearer_from_request() -> str | None:
     """Pull the caller's Bearer token from the request headers (None if absent)."""
     try:
-        headers = get_http_headers()
+        # FastMCP strips credential headers unless they are asked for by name.
+        headers = get_http_headers(include={"authorization"})
     except Exception:  # noqa: BLE001 - not in an HTTP request context
         return None
-    auth = headers.get("authorization") or headers.get("Authorization")
+    auth = headers.get("authorization")
     if auth and auth.lower().startswith("bearer "):
         return auth[7:].strip()
     return None
