@@ -121,8 +121,8 @@ uv run pytest
 
 - **MCP server hosting** — it must run where it can reach reports-api and where
   Aetherion can reach it. Until then, searches from the published agent fail.
-- **User token on Aetherion** — the agent accepts `bearer_token` in its payload, but
-  the platform's run form only sends `question`.
+- **User token on Aetherion** — the run form has an optional `bearer_token` field for
+  testing. Remove it once the UI sends the signed-in user's token in the payload.
 - **State / geography filter** — `ReportsFilter` has no state field. Defer or add.
 - **Eval set** — question → expected filter, to measure NLP accuracy.
 - **AI-128 / AI-33** — add sibling tools in `mcp_server/`; the agent reuses the
