@@ -12,6 +12,13 @@
                 "required": true,
                 "description": "Your request about reports in plain words (e.g. 'show completed reports from last month, newest first').",
                 "friendly_name": "Question"
+            },
+            {
+                "name": "bearer_token",
+                "type": "str",
+                "required": false,
+                "description": "For testing only: your login token, without the word 'Bearer'. Searches return only what this user may see.",
+                "friendly_name": "Login token (testing only)"
             }
         ]
     }
