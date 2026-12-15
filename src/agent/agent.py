@@ -12,8 +12,8 @@ replayable.
 Access: the caller's Bearer token (``bearer_token`` in the payload) is forwarded
 to reports-api, which scopes results to the user's persona. Filters only narrow.
 
-Platform: ``keystone`` (client) hits ``reports``; ``tenant`` (internal) hits
-``internalReports``. Set via SURELY_PLATFORM.
+The platform (keystone / tenant) and persona (client / internal employee) are set on
+the MCP server, not here. See mcp_server/config.py.
 """
 
 from __future__ import annotations

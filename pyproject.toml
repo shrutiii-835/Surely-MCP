@@ -1,7 +1,7 @@
 [project]
 name = "SurelyReportAgent"
 version = "0.1.0"
-description = "Aetherion agent (Surely, Level 1): finds, filters and sorts background-screening reports from a plain-language question by calling reports-api. Ready for keystone (client) and tenant (internal) platforms."
+description = "Aetherion agent (Surely, Level 1): finds, filters and sorts background-screening reports from a plain-language question by calling reports-api. Supports the keystone and tenant platforms."
 authors = [{ name = "Calfus Inc.", email = "support@calfus.com" }]
 readme = "README.md"
 requires-python = ">=3.12.10,<3.13"
