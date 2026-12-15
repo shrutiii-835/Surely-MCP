@@ -16,12 +16,19 @@ Aetherion agent (aetherion-sdk 0.0.142)          Surely MCP server (FastMCP, HTT
 The agent is an **MCP client** (`agent_lib.mcp_lib.HTTPClient`); the user's Bearer
 token is forwarded over MCP to reports-api, which enforces persona scope.
 
-Ready for both platforms via the MCP server's `SURELY_PLATFORM`:
+Two independent axes (2×2) on the MCP server — `SURELY_PLATFORM` picks the
+reports-api URL, `SURELY_PERSONA` picks the query:
 
-| Value | Persona | reports-api query |
-| --- | --- | --- |
-| `keystone` (client — IQSE requirement) | client | `reports` |
-| `tenant` (internal) | internal | `internalReports` |
+| Platform | Persona | reports-api URL | query |
+| --- | --- | --- | --- |
+| `keystone` (IQSE requirement) | `CLIENT` | keystone | `reports` (orgUnit-scoped) |
+| `keystone` | `INTERNAL_EMPLOYEE` | keystone | `internalReports` (unrestricted) |
+| `tenant` | `CLIENT` | tenant | `reports` (orgUnit-scoped) |
+| `tenant` | `INTERNAL_EMPLOYEE` | tenant | `internalReports` (unrestricted) |
+
+Persona must match the token used. `CLIENT` tokens are scoped to their org units
+(and permissions); `INTERNAL_EMPLOYEE` sees all. The persona does the scoping —
+our filter only narrows within it.
 
 ## Layout
 

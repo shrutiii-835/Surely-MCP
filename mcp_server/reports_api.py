@@ -15,7 +15,19 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, Field, field_validator
 
-from mcp_server.config import Settings, settings
+from mcp_server.config import Platform, Settings, settings
+
+# Report statuses that exist only on the tenant schema. Keystone's reports-api
+# does not define these ReportStatus values, so sending one there is a GraphQL
+# error. Strip them from the filter when targeting keystone.
+_TENANT_ONLY_STATUSES = {"COURT_HOLIDAY"}
+
+# The candidate-email filter field is named differently per platform:
+#   keystone -> candidateEmailAddress   tenant -> candidateEmail
+_CANDIDATE_EMAIL_FIELD = {
+    Platform.KEYSTONE: "candidateEmailAddress",
+    Platform.TENANT: "candidateEmail",
+}
 
 
 class ReportStatus(str, Enum):
@@ -83,10 +95,16 @@ class SearchFilter(BaseModel):
     def _cap_limit(cls, v: int) -> int:
         return max(1, min(v, MAX_LIMIT))
 
-    def to_graphql_variables(self) -> dict[str, Any]:
+    def to_graphql_variables(self, platform: Platform = Platform.TENANT) -> dict[str, Any]:
+        """Build GraphQL variables. ``platform`` selects schema-specific field
+        names and drops filter values the target schema does not define."""
         filt: dict[str, Any] = {}
         if self.statuses:
-            filt["statuses"] = [s.value for s in self.statuses]
+            statuses = [s.value for s in self.statuses]
+            if platform is Platform.KEYSTONE:
+                statuses = [s for s in statuses if s not in _TENANT_ONLY_STATUSES]
+            if statuses:
+                filt["statuses"] = statuses
         if self.score_labels:
             filt["scoreLabels"] = self.score_labels
         if self.candidate_first_name:
@@ -94,7 +112,7 @@ class SearchFilter(BaseModel):
         if self.candidate_last_name:
             filt["candidateLastName"] = self.candidate_last_name
         if self.candidate_email:
-            filt["candidateEmail"] = self.candidate_email
+            filt[_CANDIDATE_EMAIL_FIELD[platform]] = self.candidate_email
         if self.client_ids:
             filt["clientIds"] = self.client_ids
         if self.org_unit_ids:
@@ -192,7 +210,7 @@ def run_search(
     query = build_query(cfg.root_query)
     resp = httpx.post(
         cfg.reports_api_url,
-        json={"query": query, "variables": params.to_graphql_variables()},
+        json={"query": query, "variables": params.to_graphql_variables(cfg.platform)},
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         timeout=cfg.http_timeout_seconds,
     )
@@ -210,6 +228,7 @@ def run_search(
     page = connection.get("pageInfo") or {}
     return {
         "platform": cfg.platform.value,
+        "persona": cfg.persona.value,
         "count": len(reports),
         "has_next_page": bool(page.get("hasNextPage")),
         "reports": reports,
