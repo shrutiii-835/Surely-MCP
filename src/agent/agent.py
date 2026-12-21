@@ -12,8 +12,8 @@ replayable.
 Access: the caller's Bearer token (``bearer_token`` in the payload) is forwarded
 to reports-api, which scopes results to the user's persona. Filters only narrow.
 
-The platform (keystone / tenant) and persona (client / internal employee) are set on
-the MCP server, not here. See mcp_server/config.py.
+The reports-api (keystone) and persona (client / internal employee) are set on the
+MCP server, not here. See mcp_server/config.py.
 """
 
 from __future__ import annotations
@@ -82,7 +82,6 @@ async def SurelyReportAgent(payload: dict[str, Any]) -> list:
         {
             "status": status,
             "question": question,
-            "platform": results.get("platform"),
             "filter": search_filter,
             "answer": answer,
             "count": results.get("count", 0),
