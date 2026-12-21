@@ -15,20 +15,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, Field, field_validator
 
-from mcp_server.config import Platform, Settings, settings
-
-# Report statuses that exist only on the tenant schema. Keystone's reports-api
-# does not define these ReportStatus values, so sending one there is a GraphQL
-# error. Strip them from the filter when targeting keystone; if nothing is left,
-# fail clearly instead of running a search with no status filter.
-_TENANT_ONLY_STATUSES = {"COURT_HOLIDAY"}
-
-# The candidate-email filter field is named differently per platform:
-#   keystone -> candidateEmailAddress   tenant -> candidateEmail
-_CANDIDATE_EMAIL_FIELD = {
-    Platform.KEYSTONE: "candidateEmailAddress",
-    Platform.TENANT: "candidateEmail",
-}
+from mcp_server.config import Settings, settings
 
 
 class ReportStatus(str, Enum):
@@ -44,7 +31,6 @@ class ReportStatus(str, Enum):
     SENT_TO_STATE = "SENT_TO_STATE"
     COURT_DELAY = "COURT_DELAY"
     COURT_CLOSED = "COURT_CLOSED"
-    COURT_HOLIDAY = "COURT_HOLIDAY"
     PENDING_CANDIDATE = "PENDING_CANDIDATE"
     EXPIRED_CANDIDATE = "EXPIRED_CANDIDATE"
     DEFERRED = "DEFERRED"
@@ -96,18 +82,11 @@ class SearchFilter(BaseModel):
     def _cap_limit(cls, v: int) -> int:
         return max(1, min(v, MAX_LIMIT))
 
-    def to_graphql_variables(self, platform: Platform = Platform.TENANT) -> dict[str, Any]:
-        """Build GraphQL variables. ``platform`` selects schema-specific field
-        names and drops filter values the target schema does not define."""
+    def to_graphql_variables(self) -> dict[str, Any]:
+        """Build GraphQL variables for keystone's reports-api schema."""
         filt: dict[str, Any] = {}
         if self.statuses:
-            statuses = [s.value for s in self.statuses]
-            if platform is Platform.KEYSTONE:
-                statuses = [s for s in statuses if s not in _TENANT_ONLY_STATUSES]
-                if not statuses:
-                    unsupported = ", ".join(s.value for s in self.statuses)
-                    raise ReportsApiError(f"Status not available on keystone: {unsupported}.")
-            filt["statuses"] = statuses
+            filt["statuses"] = [s.value for s in self.statuses]
         if self.score_labels:
             filt["scoreLabels"] = self.score_labels
         if self.candidate_first_name:
@@ -115,7 +94,7 @@ class SearchFilter(BaseModel):
         if self.candidate_last_name:
             filt["candidateLastName"] = self.candidate_last_name
         if self.candidate_email:
-            filt[_CANDIDATE_EMAIL_FIELD[platform]] = self.candidate_email
+            filt["candidateEmailAddress"] = self.candidate_email
         if self.client_ids:
             filt["clientIds"] = self.client_ids
         if self.org_unit_ids:
@@ -154,7 +133,7 @@ _NODE_FIELDS = """
 
 
 def build_query(root_query: str) -> str:
-    """Same query for both platforms; only the root field name changes."""
+    """Same query for both personas; only the root field name changes."""
     return f"""
 query SearchReports($filter: ReportsFilter, $queryString: String, $first: Int, $sortBy: ReportSort) {{
   {root_query}(filter: $filter, queryString: $queryString, first: $first, sortBy: $sortBy) {{
@@ -213,7 +192,7 @@ def run_search(
     query = build_query(cfg.root_query)
     resp = httpx.post(
         cfg.reports_api_url,
-        json={"query": query, "variables": params.to_graphql_variables(cfg.platform)},
+        json={"query": query, "variables": params.to_graphql_variables()},
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         timeout=cfg.http_timeout_seconds,
     )
@@ -230,7 +209,6 @@ def run_search(
     reports = [_trim(edge["node"]) for edge in edges if edge.get("node")]
     page = connection.get("pageInfo") or {}
     return {
-        "platform": cfg.platform.value,
         "persona": cfg.persona.value,
         "count": len(reports),
         "has_next_page": bool(page.get("hasNextPage")),

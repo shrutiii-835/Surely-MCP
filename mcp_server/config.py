@@ -1,17 +1,12 @@
 """
 Configuration for the standalone Surely MCP server.
 
-Two independent axes (2x2):
+The server calls one reports-api (keystone), set by ``REPORTS_API_URL``.
 
-  - ``SURELY_PLATFORM`` = keystone | tenant  -> picks the reports-api base URL
-    (keystone and tenant are separate platforms, each with its own reports-api).
-  - ``SURELY_PERSONA``  = CLIENT | INTERNAL_EMPLOYEE -> picks the GraphQL root
-    query (CLIENT -> ``reports`` (orgUnit-scoped), INTERNAL_EMPLOYEE ->
-    ``internalReports`` (unrestricted)). These match reports-api's Persona enum;
-    the persona must match the token being used.
-
-So all four combinations are supported: keystone-CLIENT, keystone-INTERNAL_EMPLOYEE,
-tenant-CLIENT, tenant-INTERNAL_EMPLOYEE.
+``SURELY_PERSONA`` = CLIENT | INTERNAL_EMPLOYEE picks the GraphQL root query
+(CLIENT -> ``reports`` (orgUnit-scoped), INTERNAL_EMPLOYEE -> ``internalReports``
+(unrestricted)). These match reports-api's Persona enum; the persona must match
+the token being used. CLIENT is the default.
 
 Self-contained (no Aetherion deps) so the server can run anywhere reports-api is
 reachable. No secrets logged.
@@ -26,11 +21,6 @@ from enum import Enum
 from dotenv import load_dotenv
 
 load_dotenv()
-
-
-class Platform(str, Enum):
-    KEYSTONE = "keystone"
-    TENANT = "tenant"
 
 
 class Persona(str, Enum):
@@ -51,7 +41,6 @@ _PERSONA_ALIASES = {
 
 @dataclass(frozen=True)
 class Settings:
-    platform: Platform
     persona: Persona
     reports_api_url: str
     bearer_token: str | None      # fallback when a request carries no Authorization header
@@ -65,14 +54,6 @@ class Settings:
         return _ROOT_QUERY[self.persona]
 
 
-def _platform() -> Platform:
-    raw = (os.getenv("SURELY_PLATFORM") or "keystone").strip().lower()
-    try:
-        return Platform(raw)
-    except ValueError:
-        return Platform.KEYSTONE
-
-
 def _persona() -> Persona:
     raw = (os.getenv("SURELY_PERSONA") or "CLIENT").strip()
     alias = _PERSONA_ALIASES.get(raw.lower())
@@ -84,22 +65,10 @@ def _persona() -> Persona:
         return Persona.CLIENT
 
 
-def _reports_api_url(platform: Platform) -> str:
-    """Base URL is chosen by PLATFORM (keystone vs tenant reports-api)."""
-    explicit = (
-        os.getenv("KEYSTONE_REPORTS_API_URL")
-        if platform is Platform.KEYSTONE
-        else os.getenv("TENANT_REPORTS_API_URL")
-    )
-    return (explicit or os.getenv("REPORTS_API_URL") or "").strip()
-
-
 def load_settings() -> Settings:
-    platform = _platform()
     return Settings(
-        platform=platform,
         persona=_persona(),
-        reports_api_url=_reports_api_url(platform),
+        reports_api_url=(os.getenv("REPORTS_API_URL") or "").strip(),
         bearer_token=(os.getenv("REPORTS_BEARER_TOKEN") or None),
         http_timeout_seconds=float(os.getenv("HTTP_TIMEOUT_SECONDS", "30")),
         host=os.getenv("MCP_HTTP_HOST", "127.0.0.1"),

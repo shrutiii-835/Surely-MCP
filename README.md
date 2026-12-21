@@ -16,15 +16,13 @@ Aetherion agent (aetherion-sdk 0.0.144)          Surely MCP server (FastMCP, HTT
 The agent is an **MCP client** (`agent_lib.mcp_lib.HTTPClient`); the user's Bearer
 token is forwarded over MCP to reports-api, which enforces persona scope.
 
-Two independent axes (2×2) on the MCP server — `SURELY_PLATFORM` picks the
-reports-api URL, `SURELY_PERSONA` picks the query:
+The MCP server calls the **keystone** reports-api (`REPORTS_API_URL`).
+`SURELY_PERSONA` picks the query:
 
-| Platform | Persona | reports-api URL | query |
-| --- | --- | --- | --- |
-| `keystone` (IQSE requirement) | `CLIENT` | keystone | `reports` (orgUnit-scoped) |
-| `keystone` | `INTERNAL_EMPLOYEE` | keystone | `internalReports` (unrestricted) |
-| `tenant` | `CLIENT` | tenant | `reports` (orgUnit-scoped) |
-| `tenant` | `INTERNAL_EMPLOYEE` | tenant | `internalReports` (unrestricted) |
+| Persona | query |
+| --- | --- |
+| `CLIENT` (default, main focus) | `reports` (orgUnit-scoped) |
+| `INTERNAL_EMPLOYEE` | `internalReports` (unrestricted) |
 
 Persona must match the token used. `CLIENT` tokens are scoped to their org units
 (and permissions); `INTERNAL_EMPLOYEE` sees all. The persona does the scoping —
@@ -36,7 +34,7 @@ our filter only narrows within it.
 mcp_server/            # the MCP server (standalone, FastMCP, streamable HTTP)
   server.py            #   tool: search_reports
   reports_api.py       #   enums + typed filter + GraphQL client
-  config.py            #   platform + persona + reports-api URL + token
+  config.py            #   persona + reports-api URL + token
   requirements.txt     #   dependencies for the hosted image
 src/                   # the Aetherion agent
   agent/agent.py       #   @agent orchestrator: parse → search → explain
@@ -74,8 +72,7 @@ uv run python bridge/server.py            # POST http://localhost:8808/ask {ques
 
 | Setting in `.env` | What to set |
 | --- | --- |
-| `SURELY_PLATFORM` | `keystone` or `tenant` |
-| `KEYSTONE_REPORTS_API_URL` / `TENANT_REPORTS_API_URL` | The reports-api URL for that platform |
+| `REPORTS_API_URL` | The keystone reports-api URL |
 | `REPORTS_BEARER_TOKEN` | Your own login token, without the word `Bearer` |
 | `SURELY_PERSONA` | The user type of that token. A mismatch returns `Forbidden` |
 | `AI_GATEWAY_URL`, `BIFROST_VIRTUAL_KEY` | Optional. Without them the agent only does plain text search |
@@ -107,8 +104,7 @@ The MCP server is deployed separately, on a network that can reach reports-api:
 docker build --platform linux/amd64 -t surely-mcp .
 ```
 
-Set `SURELY_PLATFORM`, `SURELY_PERSONA` and the matching reports-api URL on the
-container. Do not set `REPORTS_BEARER_TOKEN` there: requests without a user token
+Set `SURELY_PERSONA` and `REPORTS_API_URL` on the container. Do not set `REPORTS_BEARER_TOKEN` there: requests without a user token
 must fail.
 
 ## Tests
